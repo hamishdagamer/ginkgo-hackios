@@ -512,25 +512,25 @@ status, see [README.md](../README.md).
 - `wifi/lx/src/lx_wpa.c`
 - `wifi/lx/src/lx_wpa.h`
 
-## willow/
+## ginkgo/
 
-### willow/ (files)
+### ginkgo/ (files)
 
-- `willow/README.md`
-- `willow/read-diag.ps1`
+- `ginkgo/README.md`
+- `ginkgo/read-diag.ps1`
 
-### willow/scripts/
+### ginkgo/scripts/
 
-- `willow/scripts/fps-sum.py`
-- `willow/scripts/hfs-extents.py`
-- `willow/scripts/iosimg.sh`
-- `willow/scripts/metal-sum.py`
-- `willow/scripts/speed.py`
-- `willow/scripts/trial.ps1`
-- `willow/scripts/turnip-fix-ctr.py`
-- `willow/scripts/vk-build.sh`
-- `willow/scripts/vk-image.sh`
-- `willow/scripts/winwatch.ps1`
+- `ginkgo/scripts/fps-sum.py`
+- `ginkgo/scripts/hfs-extents.py`
+- `ginkgo/scripts/iosimg.sh`
+- `ginkgo/scripts/metal-sum.py`
+- `ginkgo/scripts/speed.py`
+- `ginkgo/scripts/trial.ps1`
+- `ginkgo/scripts/turnip-fix-ctr.py`
+- `ginkgo/scripts/vk-build.sh`
+- `ginkgo/scripts/vk-image.sh`
+- `ginkgo/scripts/winwatch.ps1`
 
 ## xnu/
 

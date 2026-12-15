@@ -1,4 +1,4 @@
-# willow/: probe scripts
+# ginkgo/: probe scripts
 
 What works and what does not, how to build: the [README at the top](../README.md).
 

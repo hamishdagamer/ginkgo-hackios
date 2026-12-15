@@ -1,10 +1,10 @@
-# HackiOS on the Redmi Note 8 (willow)
+# HackiOS on the Redmi Note 8 (ginkgo)
 
-iOS 16.5 (XNU + the iPhone10,3 user space) on the Xiaomi Redmi Note 8 — `willow`, Snapdragon 665
+iOS 16.5 (XNU + the iPhone10,3 user space) on the Xiaomi Redmi Note 8 — `ginkgo`, Snapdragon 665
 (SM6125 "trinket"), Adreno 610 — ported from [HackiOS](https://github.com/oosexgang/hackios-xnu-kernel).
 
 > Branches: **`main`** — kernel patches, XNU loader,
-> UEFI, tools and [`willow/`](willow/) (probe scripts); **`userland`** — init, test programs, job lists,
+> UEFI, tools and [`ginkgo/`](ginkgo/) (probe scripts); **`userland`** — init, test programs, job lists,
 > Mesa/Metal glue, the turnip patches. Upstream's own README: [docs/hackios-upstream-README.md](docs/hackios-upstream-README.md).
 
 ## What works and what does not
@@ -79,20 +79,20 @@ iPhoneOS 16.5 SDK) and your own iOS 16.5 files, as upstream describes:
 ```bash
 WIFI_ATH11K=0 ./xnu-build.sh -j8                            # the kernel
 FLASHBOOT=1 CRYPTEXES=flash REST=1 GL=1 userland/build.sh   # the small image (branch userland)
-willow/scripts/iosimg.sh 240 "gpu=1 fb_gpu=1 osm=1 touchscreen=1 fbwidth=1080 fbheight=2340 fb_beat=0 sb_statusbar=1 ufs_write=data var_disk=1"
+ginkgo/scripts/iosimg.sh 240 "gpu=1 fb_gpu=1 osm=1 touchscreen=1 fbwidth=1080 fbheight=2340 fb_beat=0 sb_statusbar=1 ufs_write=data var_disk=1"
 ```
 
 Then, with TWRP on the phone (Windows):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File willow\scripts\trial.ps1 -Name try1
+powershell -ExecutionPolicy Bypass -File ginkgo\scripts\trial.ps1 -Name try1
 ```
 
-`trial.ps1` reboots to the bootloader, `fastboot boot`s `out/willow-ios.img`, waits for the phone to
-come back in TWRP and reads the kernel's log from the `logdump` partition. See [willow/](willow/) for
+`trial.ps1` reboots to the bootloader, `fastboot boot`s `out/ginkgo-ios.img`, waits for the phone to
+come back in TWRP and reads the kernel's log from the `logdump` partition. See [ginkgo/](ginkgo/) for
 the other scripts and the boot arguments.
 
-## Boot arguments (device=willow)
+## Boot arguments (device=ginkgo)
 
 | Argument | |
 |---|---|
