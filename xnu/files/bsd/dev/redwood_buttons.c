@@ -2,7 +2,7 @@
  * The buttons of the POCO X5 Pro (redwood) -- power, volume up, volume down -- as a source of
  * button records for /dev/redwood-touch (sys/redwood_input.h). Only with boot-arg buttons=1:
  * every address below belongs to this phone -- or, with device=willow (which xnuloader puts on
- * the command line of the Redmi Note 8T), to that one (struct board below).
+ * the command line of the Redmi Note 8), to that one (struct board below).
  *
  * None of the three is a pin of the SoC. They are inputs of two of the power management chips:
  *   power        KPDPWR_N of the power-on block ("PON") of the PMK8350
@@ -14,12 +14,14 @@
  * ask for a transfer with. Reads go through the "observer" channels, which every system has for
  * every peripheral, whoever owns it.
  *
- * THIS DRIVER ONLY READS. Nothing is written to either chip, neither a register of a PMIC nor
- * the configuration of the pin: the PMICs make the phone's supplies, and a wrong write there
- * can switch one off. The firmware reads the same keys itself (volume down and volume up choose
- * between fastboot and recovery) and has left both inputs as they are needed; the driver checks
- * that before it believes them, and where it finds something else it says so and leaves that
- * key alone. The only thing written is the command word that asks the arbiter for a read.
+ * For the keys this driver only reads: nothing is written to either chip, neither a register of a
+ * PMIC nor the configuration of the pin: the PMICs make the phone's supplies, and a wrong write
+ * there can switch one off. One write is made, and only when the touch driver asks for it: the
+ * enable bit of the PM6125's LDO9, the rail that feeds the touch chip's I/O (redwood_touch_power_on
+ * at the end of this file). The firmware reads the same keys itself (volume down and volume up
+ * choose between fastboot and recovery) and has left both inputs as they are needed; the driver
+ * checks that before it believes them, and where it finds something else it says so and leaves that
+ * key alone.
  *
  * What a press is: the PON's "real time status" has a bit per key, set while the key is held
  * (after the block's own debouncing); the GPIO's has the level of the pin. A thread reads the
@@ -97,6 +99,8 @@ wr(vm_offset_t address, uint32_t value)
 #define ARB_CORE_SIZE           0x1100UL        /* "core": the version, and which peripheral each channel is */
 #define ARB_CNFG_SIZE           0x1000UL        /* "cnfg": which system owns each channel */
 #define ARB_OBSERVER_SIZE       0x10000UL       /* "obsrvr": 0x10000 per system, 0x80 per channel in it; ours is the first */
+#define ARB_CHNLS_WINDOW        0x1000UL        /* one channel's registers in "chnls": 0x10000 apart */
+#define ARB_CHNLS_FROM_CORE     0x1c0000UL      /* where "chnls" starts, counted from "core" (the phone's device tree) */
 #define ARB_SYSTEM              0               /* who we are to the arbiter: the device tree's "qcom,ee" */
 
 #define ARB_VERSION             0x000
@@ -112,14 +116,17 @@ wr(vm_offset_t address, uint32_t value)
 #define OBSERVER_STATUS         0x08
 #define OBSERVER_DATA0          0x18            /* the bytes read, the first in the lowest byte */
 #define OBSERVER_DATA1          0x1c
+#define OBSERVER_DATA_WRITE     0x10            /* the bytes to write, the first in the lowest byte (0x14 for the rest) */
 #define STATUS_DONE             0x1
 #define STATUS_FAILURE          0x2
 #define STATUS_DENIED           0x4
 #define STATUS_DROPPED          0x8
 #define COMMAND_READ            (1u << 27)      /* "extended register read long"; [11:4] register, [2:0] bytes - 1 */
+#define COMMAND_WRITE           (2u << 27)      /* what the arbiter calls "extended register write" */
 #define READ_TIMEOUT_US         2000            /* a read takes some tens of microseconds */
 
 static vm_offset_t arb_core, arb_cnfg, arb_observer;
+static uint32_t arb_channels;
 
 /*
  * One transfer at a time through the arbiter for this system, whoever asks (the flashlight's
@@ -223,6 +230,85 @@ spmi_read(const struct peripheral *p, uint8_t reg, uint8_t *bytes, uint32_t coun
 	}
 	if (problem != NULL) {
 		bus.failed++;
+	}
+	return problem;
+}
+
+/*
+ * Map the arbiter's windows, once: the buttons and the touch driver both come through here. Returns
+ * the arbiter's version.
+ */
+static uint32_t
+spmi_map(void)
+{
+	if (arb_core == 0) {
+		arb_core = ml_io_map(board->arb_core, ARB_CORE_SIZE);
+		arb_cnfg = ml_io_map(board->arb_cnfg, ARB_CNFG_SIZE);
+		arb_observer = ml_io_map(board->arb_observer, ARB_OBSERVER_SIZE);
+		arb_channels = rd(arb_core + ARB_FEATURES) & 0x7ff;
+		if (arb_channels == 0 || arb_channels > ARB_MAX_CHANNELS) {
+			arb_channels = ARB_MAX_CHANNELS;
+		}
+	}
+	return rd(arb_core + ARB_VERSION);
+}
+
+/*
+ * Write `count` (1 to 8) registers of a peripheral, from register `reg` on. Returns NULL, or what
+ * went wrong. Reads use the system's observer window; writes use the arbiter's "chnls" window,
+ * one 0x10000 window per channel (pmic_arb_offset_v5() in Linux).
+ */
+static const char *
+spmi_write(const struct peripheral *p, uint8_t reg, const uint8_t *bytes, uint32_t count)
+{
+	static vm_offset_t window;
+	static uint16_t window_channel = 0xffff;
+	uint64_t start, now, interval;
+	uint32_t status, first = 0, next = 0;
+	vm_offset_t channel;
+	const char *problem = NULL;
+
+	/* one channel's window, mapped once: the whole "chnls" region is 32 MB, too much to map at once */
+	if (window == 0 || window_channel != p->channel) {
+		vm_offset_t fresh = ml_io_map(board->arb_core + ARB_CHNLS_FROM_CORE + 0x10000UL * p->channel,
+		    ARB_CHNLS_WINDOW);
+
+		if (fresh == 0) {
+			return "no mapping for the write window";
+		}
+		window = fresh;
+		window_channel = p->channel;
+	}
+	channel = window;
+	start = mach_absolute_time();
+	nanoseconds_to_absolutetime(READ_TIMEOUT_US * (uint64_t)NSEC_PER_USEC, &interval);
+	for (uint32_t i = 0; i < count; i++) {
+		if (i < 4) {
+			first |= (uint32_t)bytes[i] << (8 * i);
+		} else {
+			next |= (uint32_t)bytes[i] << (8 * (i - 4));
+		}
+	}
+	redwood_spmi_lock();
+	wr(channel + OBSERVER_DATA_WRITE, first);
+	if (count > 4) {
+		wr(channel + OBSERVER_DATA_WRITE + 4, next);
+	}
+	wr(channel + OBSERVER_COMMAND, COMMAND_WRITE | (uint32_t)reg << 4 | (count - 1));
+	do {
+		status = rd(channel + OBSERVER_STATUS);
+		now = mach_absolute_time();
+	} while (!(status & STATUS_DONE) && now - start < interval);
+	redwood_spmi_unlock();
+
+	if (!(status & STATUS_DONE)) {
+		problem = "no answer from the arbiter";
+	} else if (status & STATUS_DENIED) {
+		problem = "the arbiter refuses";
+	} else if (status & STATUS_FAILURE) {
+		problem = "the transfer failed (nobody at that address?)";
+	} else if (status & STATUS_DROPPED) {
+		problem = "the transfer was dropped";
 	}
 	return problem;
 }
@@ -478,11 +564,8 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 
 	printf("buttons: step 1 (%s): map the PMIC arbiter (%#llx, %#llx, %#llx) and read its version\n", board->device,
 	    board->arb_core, board->arb_cnfg, board->arb_observer);
-	arb_core = ml_io_map(board->arb_core, ARB_CORE_SIZE);
-	arb_cnfg = ml_io_map(board->arb_cnfg, ARB_CNFG_SIZE);
-	arb_observer = ml_io_map(board->arb_observer, ARB_OBSERVER_SIZE);
-	version = rd(arb_core + ARB_VERSION);
-	channels = rd(arb_core + ARB_FEATURES) & 0x7ff;
+	version = spmi_map();
+	channels = arb_channels;
 	printf("buttons: PMIC arbiter version %#x, %u channels\n", version, channels);
 	if (version < ARB_VERSION_5 || version >= ARB_VERSION_7) {
 		printf("buttons: this driver knows version 5 of the arbiter only: no buttons\n");
@@ -496,8 +579,8 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 	}
 
 	printf("buttons: step 2: look through the arbiter's table for the channels of the two peripherals\n");
-	find_channel(&pon, channels);
-	find_channel(&pin, channels);
+	find_channel(&pon, ARB_MAX_CHANNELS);
+	find_channel(&pin, ARB_MAX_CHANNELS);
 	if (steps < 3) {
 		goto out;
 	}
@@ -599,6 +682,79 @@ redwood_buttons_init(void)
 	if (kernel_thread_start(buttons_thread, (void *)(uintptr_t)steps, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}
+}
+
+/* the registers every LDO of a PMIC5 power chip has, from its own base (Linux qcom_spmi-regulator.c) */
+#define LDO_VOLTAGE_RANGE       0x40
+#define LDO_VOLTAGE_SET         0x41
+#define LDO_MODE                0x45
+#define LDO_ENABLE              0x46
+#define LDO_PULL_DOWN           0x48
+#define LDO_ENABLED             0x80
+
+/*
+ * The I/O supply of the touch screen: the PM6125's LDO9 (the device tree's touch_vddio-supply,
+ * "pm6125_l9", 1.8 V). Android's fts_ts driver turns it on before it first talks to the chip, and
+ * the firmware leaves it off, so the chip answers nothing until this runs. Only the enable bit is
+ * written, and only when it reads clear; the voltage stays as the firmware set it.
+ */
+bool
+redwood_touch_power_on(void)
+{
+	static struct peripheral ldo = { "the PM6125's LDO9 (touch I/O)", 0x048, 0, false };
+	const char *problem = NULL;
+	uint8_t regs[8], enable = 0, pull_down = 0;
+	uint32_t version;
+
+	printf("touch power: looking at the PM6125's LDO9, the touch chip's I/O supply\n");
+	version = spmi_map();
+	if (version < ARB_VERSION_5 || version >= ARB_VERSION_7) {
+		printf("touch power: arbiter version %#x is not one this driver knows\n", version);
+		return false;
+	}
+	find_channel(&ldo, ARB_MAX_CHANNELS);
+	if (!ldo.found) {
+		printf("touch power: no channel of the arbiter is LDO9; the channels it has for a power chip's "
+		    "regulators:\n");
+		for (uint32_t n = 0; n < ARB_MAX_CHANNELS; n++) {
+			uint32_t map = rd(arb_core + ARB_CHANNEL(n)), peripheral = (map >> 8) & 0xfff;
+
+			if (peripheral >= 0x40 && peripheral <= 0x5f) {
+				printf("touch power:   channel %u: %#x (peripheral %#x)\n", n, map, peripheral);
+			}
+		}
+		return false;
+	}
+	problem = spmi_read(&ldo, LDO_VOLTAGE_RANGE, regs, sizeof(regs));
+	if (problem == NULL) {
+		problem = spmi_read(&ldo, LDO_PULL_DOWN, &pull_down, 1);
+	}
+	if (problem != NULL) {
+		printf("touch power: cannot read LDO9: %s\n", problem);
+		return false;
+	}
+	printf("touch power: PM6125 LDO9: range %#x, voltage %#x, mode %#x, enable %#x, pull-down %#x\n",
+	    regs[0], regs[1], regs[5], regs[6], pull_down);
+	if (regs[6] & LDO_ENABLED) {
+		printf("touch power: LDO9 is already on\n");
+		return true;
+	}
+	for (int attempt = 0; attempt < 3; attempt++) {
+		uint8_t on = LDO_ENABLED;
+
+		problem = spmi_write(&ldo, LDO_ENABLE, &on, 1);
+		if (problem != NULL) {
+			printf("touch power: writing the enable bit: %s\n", problem);
+			continue;
+		}
+		problem = spmi_read(&ldo, LDO_ENABLE, &enable, 1);
+		if (problem == NULL && (enable & LDO_ENABLED)) {
+			printf("touch power: PM6125 LDO9 on, enable %#x, after %d write(s)\n", enable, attempt + 1);
+			return true;
+		}
+	}
+	printf("touch power: PM6125 LDO9 did not turn on: %s\n", problem ? problem : "the enable bit stays clear");
+	return false;
 }
 
 /*

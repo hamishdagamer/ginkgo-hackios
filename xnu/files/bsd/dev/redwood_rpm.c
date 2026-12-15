@@ -1,5 +1,5 @@
 /*
- * The RPM of the Redmi Note 8T (willow, SM6125): the processor that keeps the SoC's shared clocks
+ * The RPM of the Redmi Note 8 (willow, SM6125): the processor that keeps the SoC's shared clocks
  * and buses -- the memory buses the GPU reaches memory through (bimc, snoc), the crypto engine's
  * clock -- switched on for whoever asks. Asking is a message on its "rpm_requests" channel, which
  * is GLINK over a pair of FIFOs in the RPM's message RAM, with a doorbell in the application

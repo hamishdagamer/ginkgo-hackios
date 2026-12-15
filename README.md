@@ -1,6 +1,6 @@
-# HackiOS on the Redmi Note 8T (willow)
+# HackiOS on the Redmi Note 8 (willow)
 
-iOS 16.5 (XNU + the iPhone10,3 user space) on the Xiaomi Redmi Note 8T — `willow`, Snapdragon 665
+iOS 16.5 (XNU + the iPhone10,3 user space) on the Xiaomi Redmi Note 8 — `willow`, Snapdragon 665
 (SM6125 "trinket"), Adreno 610 — ported from [HackiOS](https://github.com/oosexgang/hackios-xnu-kernel).
 
 > Branches: **`main`** — kernel patches, XNU loader,
@@ -26,7 +26,7 @@ iOS 16.5 (XNU + the iPhone10,3 user space) on the Xiaomi Redmi Note 8T — `will
 | Vulkan | ✅ Works (test) | Mesa turnip, Vulkan 1.0: fill/copy/compute checked word by word; no WSI yet |
 | CPU frequency, Silver cluster | ✅ Works | 1.8 GHz through OSM (`osm=1`) |
 | CPU frequency, Gold cluster | ⚠️ Partly | OSM is on, but the Gold cores run at 300 MHz |
-| USB device mode | ✅ Works | DWC3 + QUSB2 from scratch; Windows enumerates "Redmi Note 8T (iOS)" (1209:0001) |
+| USB device mode | ✅ Works | DWC3 + QUSB2 from scratch; Windows enumerates "Redmi Note 8 (iOS)" (1209:0001) |
 | USB networking (CDC-NCM) | ⚠️ Partly | `usb=9`: Windows binds UsbNcm, frames arrive, nothing goes out yet; no address on `en0` |
 | SSH | ❌ No | needs USB networking or Wi-Fi first |
 | Modem (MPSS) boot | ✅ Works | TrustZone PAS, SMEM, SMP2P, GLINK, QRTR (`mss_step=1…10`) |

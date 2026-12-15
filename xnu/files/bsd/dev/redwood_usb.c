@@ -1,5 +1,5 @@
 /*
- * The USB port of the Redmi Note 8T (willow, SM6125), looked at step by step on the way to a
+ * The USB port of the Redmi Note 8 (willow, SM6125), looked at step by step on the way to a
  * network over the cable: Synopsys' DWC3 controller in Qualcomm's wrapper ("qcom,dwc-usb3-msm",
  * ssusb@4e00000) and its high-speed PHY, a QUSB2 (qusb@1613000). Only with boot-arg usb=N and
  * device=willow: steps 1 to N, every address below being this phone's.
@@ -35,7 +35,7 @@
  *              events wanted, Run/Stop. Then for usb_watch=S seconds (default 60) its events are
  *              read and said: the host's bus reset, the speed it connects at, its SETUP packets,
  *              and endpoint 0 answers them (ep0_setup()): the descriptors of a device of the
- *              vendor's own class (1209:0001, "HackiOS", "Redmi Note 8T (iOS)"), its address, its
+ *              vendor's own class (1209:0001, "HackiOS", "Redmi Note 8 (iOS)"), its address, its
  *              configuration; what it does not know it stalls
  *   9  writes  ... and the device is a network adapter instead, for good: CDC-NCM (usbncm.sys in Windows 10
  *              and later, cdc_ncm in Linux, macOS's own), en0 on top of it (redwood_net.c). A function of
@@ -58,6 +58,7 @@
 #include <sys/kpi_mbuf.h>
 #include <sys/redwood_input.h>
 #include <sys/redwood_net.h>
+#include <sys/reboot.h>
 #include <sys/systm.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -292,7 +293,7 @@ static const uint8_t configuration_descriptor[] = {
 	9, 2, 18, 0, 1, 1, 0, 0x80, 250,        /* 18 bytes in all, one interface, configuration 1, bus powered, 500 mA */
 	9, 4, 0, 0, 0, 0xff, 0, 0, 2,           /* interface 0: no endpoints yet, vendor's own class, string 2 */
 };
-static const char *const strings[] = { NULL, "HackiOS", "Redmi Note 8T (iOS)", "willow0001", "0248694F5301" };
+static const char *const strings[] = { NULL, "HackiOS", "Redmi Note 8 (iOS)", "willow0001", "0248694F5301" };
 
 /*
  * Step 9's device instead: a network adapter, CDC-NCM (usbncm11.pdf), as Linux's f_ncm.c describes
@@ -798,6 +799,11 @@ ep0_answer(const uint8_t *setup, uint8_t *out)
 			return sizeof(msos10_compat_id);
 		}
 		return -1;
+	}
+	if (type == 0x40 && request == 0x52) {     /* vendor: reboot the phone (control from the PC over USB) */
+		printf("usb: reboot requested over USB\n");
+		reboot_kernel(RB_AUTOBOOT, NULL);
+		return 0;
 	}
 	if (ncm && type == 0x01 && request == 11) {     /* SET_INTERFACE */
 		if (index == 1) {

@@ -249,6 +249,7 @@ class IOMobileFramebuffer : public IOService
 public:
 	IOLock *        fLock;
 	uint8_t *       fBase;                  /* the boot framebuffer: the panel */
+	uint8_t *       fBackBase;              /* back buffer: rendered here, then copied to fBase (double buffering, stops tearing) */
 	uint32_t        fPanelWidth, fPanelHeight, fRowBytes;
 	uint32_t        fWidth, fHeight;        /* the display as user space sees it */
 	MiniIOSurface * fDefaultSurface;
@@ -328,6 +329,8 @@ public:
 	uint32_t        fHudFrames, fHudFps, fHudIntervalUs, fHudDriverUs;
 	uint32_t *      fHudPixels;             /* ... the panel as last drawn, copied into every frame */
 	uint32_t        fGPUFrames;             /* fb_gpu=1: frames the GPU copied onto the panel (in the 5-second line) */
+	bool            fGPUCopied;             /* fb_gpu=1: this frame's panel copy was done by the GPU */
+	bool            fGPUAllowed;            /* ... the layers of this swap allow it (one full-screen layer) */
 	uint64_t        fHudDrawn;              /* ... when it was drawn: twice a second */
 	void drawRows(const struct RowJob * job, int32_t y0, int32_t y1, uint32_t * blendRow);
 	static void helperMain(void * self, wait_result_t result);
@@ -449,6 +452,8 @@ IOMobileFramebuffer::start(IOService * provider)
 	fPanelWidth = vinfo.v_width;
 	fPanelHeight = vinfo.v_height;
 	fRowBytes = vinfo.v_rowbytes;
+	/* single buffer: draw straight to the panel (faster; no per-frame full-panel copy) */
+	fBackBase = fBase;
 	fWidth = gFBWidth ? gFBWidth : fPanelWidth;
 	fHeight = gFBHeight ? gFBHeight : fPanelHeight;
 	if (gFBScale != 0 && gFBScale != kFBDefaultScale) {
@@ -640,7 +645,7 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
 		if (y < 0 || (uint32_t) y >= fPanelHeight) {
 			continue;
 		}
-		to = (uint32_t *) (fBase + (size_t) y * fRowBytes);
+		to = (uint32_t *) (fBackBase + (size_t) y * fRowBytes);
 		if (job->unscaled) {
 			/* not scaled at all */
 			memcpy(to + px0, pixels + (size_t) (sy + y - py0) * stride + (size_t) sx * 4, (size_t) sw * 4);
@@ -809,7 +814,7 @@ IOMobileFramebuffer::drawHud(uint64_t began)
 	}
 copy:
 	for (uint32_t y = 0; y < height; y++) {
-		memcpy(fBase + (size_t) (top + y) * fRowBytes + left * 4, fHudPixels + (size_t) y * width, width * 4);
+		memcpy(fBackBase + (size_t) (top + y) * fRowBytes + left * 4, fHudPixels + (size_t) y * width, width * 4);
 	}
 }
 
@@ -899,11 +904,13 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	job.cx1 = cx1;
 	job.filter = filter;
 	job.unscaled = px1 - px0 == sw && py1 - py0 == sh && px0 >= 0 && (uint32_t) px1 <= fPanelWidth;
-	if (gFBGPU && job.unscaled && s->drawn != 0 && !fDiff && py0 >= 0 && (uint32_t) py1 <= fPanelHeight &&
-	    vinfo.v_physaddr != 0 && RedwoodGPUBlitToPanel(s, (uint32_t) sx, (uint32_t) sy, (uint32_t) sw, (uint32_t) sh,
+	if (gFBGPU && fGPUAllowed && !gHud && job.unscaled && s->drawn != 0 && !fDiff && py0 >= 0 &&
+	    (uint32_t) py1 <= fPanelHeight && vinfo.v_physaddr != 0 &&
+	    RedwoodGPUBlitToPanel(s, (uint32_t) sx, (uint32_t) sy, (uint32_t) sw, (uint32_t) sh,
 	    (uint32_t) px0, (uint32_t) py0, gFBGPU == 2 ? 0 : vinfo.v_physaddr, fRowBytes, fPanelHeight)) {
 		fGPUFrames++;
 		if (gFBGPU != 2) {
+			fGPUCopied = true;
 			return;
 		}
 	}
@@ -1040,6 +1047,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 {
 	uint32_t set = swapWord(swap, SWAP_LAYERS_SET);
 	uint64_t began = mach_absolute_time(), nanos, ready, shown, drawn;
+	fGPUCopied = false;
+	fGPUAllowed = false;
 	uint32_t layers = 0;
 	MiniIOSurface * recorded = NULL;
 	bool report;
@@ -1117,9 +1126,9 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		if (sid == 0) {
 			/* the bottom layer taken away: nothing is shown, the screen is black */
 			if (layer == 0 && (set & 1) && fGraphics) {
-				for (uint32_t y = 0; y < fPanelHeight; y++) {
-					bzero(fBase + (size_t) y * fRowBytes, (size_t) fPanelWidth * 4);
-				}
+									for (uint32_t y = 0; y < fPanelHeight; y++) {
+						bzero(fBackBase + (size_t) y * fRowBytes, (size_t) fPanelWidth * 4);
+					}
 			}
 			continue;
 		}
@@ -1143,6 +1152,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				fGraphics = true;
 				PE_initialize_console(NULL, kPEGraphicsMode);
 			}
+			fGPUAllowed = layer == 0 && surfaces[1] == NULL && surfaces[2] == NULL && surfaces[3] == NULL;
 			drawLayer(s, src, dst);
 			if (layer == 0) {
 				recorded = s;   /* (recorded once the frame is in the panel's memory: see below) */
@@ -1152,6 +1162,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	if (gHud && fGraphics) {
 		drawHud(began);
 	}
+	/* (no back-buffer copy: single buffer) */
 	drawn = mach_absolute_time();
 	if (recorded != NULL) {
 		record(recorded);

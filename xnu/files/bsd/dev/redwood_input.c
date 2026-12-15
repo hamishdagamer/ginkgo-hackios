@@ -220,6 +220,7 @@ redwood_input_init(void)
 	redwood_virtio_input_init();
 	redwood_goodix_init();
 	redwood_novatek_init();
+	redwood_ft8719_init();
 	redwood_buttons_init();
 	redwood_battery_init();
 	redwood_ufs_init();

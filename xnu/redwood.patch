@@ -155,7 +155,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 index 44274016a4cf..67afe8f166ec 100644
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -109,6 +109,83 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
+@@ -109,6 +109,84 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
  bsd/dev/unix_startup.c			standard
  
  bsd/dev/monotonic.c optional monotonic
@@ -163,6 +163,7 @@ index 44274016a4cf..67afe8f166ec 100644
 +bsd/dev/redwood_virtio_input.c	standard
 +bsd/dev/redwood_goodix.c	standard
 +bsd/dev/redwood_novatek.c	standard
++bsd/dev/redwood_ft8719.c	standard
 +bsd/dev/redwood_a610.c		standard
 +bsd/dev/redwood_status.c	standard
 +bsd/dev/redwood_rpm.c		standard

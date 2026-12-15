@@ -1,5 +1,5 @@
 /*
- * The modem of the Redmi Note 8T (willow, SM6125), for the sake of its Wi-Fi. The radio is a
+ * The modem of the Redmi Note 8 (willow, SM6125), for the sake of its Wi-Fi. The radio is a
  * WCN3990, and its firmware does not run on the application processor, nor on a processor of the
  * radio's own as redwood's WCN6750 does (bsd/dev/redwood_wifi.c): it runs inside the modem's
  * Hexagon, the "MPSS", as one of the modem's protection domains. So the Wi-Fi begins with the modem:
@@ -1158,6 +1158,9 @@ ring_quietly(unsigned bit)
 }
 
 /* The modem's SMP2P item as it is now, if there is one. */
+static volatile bool mss_fatal_seen;
+static char mss_last_words[81];
+
 static bool
 modem_words(struct smp2p *words)
 {
@@ -1191,6 +1194,7 @@ modem_last_words(void)
 	if (at != 0) {
 		smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
 	}
+	strlcpy(mss_last_words, text, sizeof(mss_last_words));
 	printf("mss: the modem's last words: \"%s\"\n", text);
 }
 
@@ -2057,6 +2061,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			if ((slave_kernel(&words) & MODEM_FATAL) && !gave_up) {
 				gave_up = true;
 				printf("mss: link: THE MODEM SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", slave_kernel(&words));
+				mss_fatal_seen = true;
 				modem_last_words();
 			}
 		}
@@ -2307,10 +2312,10 @@ static unsigned serve_said;
 static const struct {
 	const char *domain;
 	uint32_t instance;
-	const char *services[3];
+	const char *services[4];
 } serve_domains[] = {
-	{ "msm/modem/root_pd", 180, { "tms/servreg", "gps/gps_service", NULL } },
-	{ "msm/modem/wlan_pd", 180, { "kernel/elf_loader", "tms/servreg", "wlan/fw" } },
+	{ "msm/modem/root_pd", 180, { "tms/servreg", "tms/pdr_enabled", "gps/gps_service", NULL } },
+	{ "msm/modem/wlan_pd", 180, { "kernel/elf_loader", "tms/servreg", "wlan/fw", NULL } },
 };
 
 /* The first bytes of a datagram, for the log (up to 48). */
@@ -2399,7 +2404,8 @@ locator_receive(__unused void *context, uint32_t node, uint32_t port, const void
 	for (unsigned d = 0; d < sizeof(serve_domains) / sizeof(serve_domains[0]); d++) {
 		bool has = false;
 
-		for (unsigned s = 0; s < 3 && serve_domains[d].services[s] != NULL; s++) {
+		for (unsigned s = 0; s < sizeof(serve_domains[d].services) / sizeof(serve_domains[d].services[0]) &&
+		    serve_domains[d].services[s] != NULL; s++) {
 			has = has || strcmp(serve_domains[d].services[s], name) == 0;
 		}
 		if (has) {
@@ -2455,6 +2461,8 @@ locator_receive(__unused void *context, uint32_t node, uint32_t port, const void
 #define SCM_ASSIGN_ARGUMENTS    (7 | 1 << 4 | 1 << 8 | 1 << 12)        /* RO, VAL, RO, VAL, RO, VAL, VAL */
 #define VMID_HLOS               3
 #define VMID_MSS_MSA            15
+#define VMID_WLAN               0x18
+#define VMID_WLAN_CE            0x19
 #define SCM_PERM_RW             6
 
 static struct {
@@ -2525,6 +2533,58 @@ rmtfs_memory_setup(void)
 	printf("mss: %u: RMTFS: its buffer at %#llx, 2 MB: %s (%d)\n", step, rmtfs_memory_phys,
 	    rmtfs_assigned ? "THE MODEM MAY USE IT" : "NOT GIVEN TO THE MODEM", result);
 	return true;
+}
+
+/*
+ * The WLAN MSA region (dt: wlan_msa_region@53300000, 2 MB): only the first 1 MB is the WLAN
+ * firmware's shared area, the second is a guard. Linux's ath10k assigns it (qcom_scm_assign_mem)
+ * from HLOS to MSS_MSA + WLAN + WLAN_CE before it tells the firmware the region is ready; on
+ * this port no host driver does that exchange yet, so give the firmware its memory here, before
+ * the Wi-Fi domain starts. mss_msa=0 leaves the region with us.
+ */
+#define WLAN_MSA_PHYS           0x53300000UL
+#define WLAN_MSA_SIZE           0x00100000u
+static bool msa_assigned;
+
+static bool
+msa_memory_setup(void)
+{
+	vm_offset_t page = 0;
+	uint64_t *ext, answer = 0, base;
+	int32_t result;
+
+	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+		printf("mss: %u: WLAN MSA: no memory for the call's tables\n", step);
+		return false;
+	}
+	base = kvtophys(page);
+	{
+		uint64_t *region = (uint64_t *)page;                    /* at 0: { address, size } */
+		uint32_t *source = (uint32_t *)(page + 64);             /* at 64: the owners now */
+		uint32_t *destination = (uint32_t *)(page + 128);       /* at 128: { vmid, perm, ctx (8), ctx size, 0 } each */
+
+		region[0] = WLAN_MSA_PHYS;
+		region[1] = WLAN_MSA_SIZE;
+		source[0] = VMID_HLOS;
+		destination[0] = VMID_MSS_MSA;
+		destination[1] = SCM_PERM_RW;
+		destination[6] = VMID_WLAN;
+		destination[7] = SCM_PERM_RW;
+		destination[12] = VMID_WLAN_CE;
+		destination[13] = SCM_PERM_RW;
+		ext = (uint64_t *)(page + 256);                         /* at 256: the arguments after the third */
+		ext[0] = 4;                                             /* the source list's size */
+		ext[1] = base + 128;
+		ext[2] = 3 * 24;
+		ext[3] = 0;
+	}
+	to_memory_range(page, PAGE_SIZE);
+	result = scm_ext("to give the WLAN MSA region to the Wi-Fi firmware (MP_ASSIGN: HLOS -> MSS_MSA + WLAN + WLAN_CE)",
+	    SCM_MP_ASSIGN, SCM_ASSIGN_ARGUMENTS, base, 16, base + 64, base + 256, &answer);
+	msa_assigned = result == 0;
+	printf("mss: %u: WLAN MSA at %#lx, 1 MB: %s (%d)\n", step, WLAN_MSA_PHYS,
+	    msa_assigned ? "GIVEN TO MSS_MSA + WLAN + WLAN_CE" : "NOT GIVEN TO THE WI-FI FIRMWARE", result);
+	return msa_assigned;
 }
 
 /* The start of an answer: QMI's response header and the result TLV. Its length so far. */
@@ -3038,6 +3098,7 @@ serve_none(__unused void *context, __unused bool arrived, __unused uint32_t serv
 
 static struct redwood_qrtr_port *servreg_port;
 static uint32_t servreg_node, servreg_at, servreg_txn = 1, servreg_updates;
+static volatile uint32_t servreg_last_state;
 
 static const char *
 servreg_state(uint32_t state)
@@ -3092,6 +3153,9 @@ servreg_receive(__unused void *context, uint32_t node, uint32_t port, const void
 		uint32_t result = (value = qmi_tlv(q, length, 0x02, &size)) != NULL && size >= 4 ? (uint32_t)(value[0] | value[1] << 8) : ~0u;
 
 		state = qmi_u32(q, length, 0x10, &there);
+		if (there) {
+			servreg_last_state = state;
+		}
 		printf("mss: 11: SERVREG: listening to %s: result %u, the domain is %s (%#x)\n", SERVREG_WLAN_PD, result,
 		    there ? servreg_state(state) : "(not said)", state);
 	} else if (q[0] == 4 && message == SERVREG_STATE_UPDATED) {
@@ -3106,8 +3170,11 @@ servreg_receive(__unused void *context, uint32_t node, uint32_t port, const void
 		tlvs[n++] = 0x02; tlvs[n++] = 2; tlvs[n++] = 0;
 		tlvs[n++] = (uint8_t)txn; tlvs[n++] = (uint8_t)(txn >> 8);
 		servreg_updates++;
+		servreg_last_state = state;
 		printf("mss: 11: SERVREG: THE WI-FI DOMAIN IS NOW %s (%#x, transaction %u): acknowledged: %d\n", servreg_state(state), state,
 		    txn, servreg_request(SERVREG_SET_ACK, tlvs, n));
+		redwood_status(REDWOOD_STATUS_WIFI, "domain %s (%#x); WLFW %s", servreg_state(state), state,
+		    wlfw_port != 0 ? "THERE" : "not yet");
 	} else if (q[0] == 2 && message == SERVREG_SET_ACK) {
 		/* (the answer to an acknowledgement: nothing to do) */
 	} else {
@@ -3143,6 +3210,21 @@ servreg_listen(void)
 	    SERVREG_WLAN_PD, error == 0 ? "sent" : "NOT SENT");
 }
 
+static void
+mss_status_thread(__unused void *arg, __unused wait_result_t wr)
+{
+	for (;;) {
+		IOSleep(10000);
+		printf("mss: status: Wi-Fi domain %s (%#x), changes %u; WLFW service %s at node %u port %u; asked locator %u, "
+		    "RMTFS %u, TFTP %u (%u files read); MSA %s; modem%s%s\n", servreg_state(servreg_last_state),
+		    servreg_last_state, servreg_updates, wlfw_port != 0 ? "THERE" : "not there", wlfw_node, wlfw_port,
+		    serve_asked[0], serve_asked[1], serve_asked[2], tftp_files_read, msa_assigned ? "given" : "not given",
+		    mss_fatal_seen ? " FATAL" : " runs", mss_fatal_seen ? mss_last_words : "");
+		redwood_status(REDWOOD_STATUS_WIFI, "domain %s; WLFW %s; %u files", servreg_state(servreg_last_state),
+		    wlfw_port != 0 ? "THERE" : "no", tftp_files_read);
+	}
+}
+
 static bool
 step_serve(void)
 {
@@ -3168,6 +3250,16 @@ step_serve(void)
 	}
 	if (rmtfs_memory == 0 && !rmtfs_memory_setup()) {
 		return false;
+	}
+	{
+		uint32_t msa = 1;
+
+		PE_parse_boot_argn("mss_msa", &msa, sizeof(msa));
+		if (msa) {
+			msa_memory_setup();
+		} else {
+			printf("mss: %u: WLAN MSA left with us (mss_msa=0)\n", step);
+		}
 	}
 	/*
 	 * The radio chip's own supplies, before the modem starts its Wi-Fi domain: that domain's first
@@ -3224,6 +3316,15 @@ step_serve(void)
 	    "firmware's service: %s\n", step, serve_asked[0], serve_asked[1], serve_asked[2], tftp_files_read, tftp_files_written,
 	    tftp_blocks_out, wlfw_port != 0 ? "THERE" : "NOT THERE");
 	printf("mss: %u: SERVREG: %u state changes of the Wi-Fi domain told\n", step, servreg_updates);
+	{
+		uint32_t status = 1;
+		thread_t monitor;
+
+		PE_parse_boot_argn("mss_status", &status, sizeof(status));
+		if (status && kernel_thread_start(mss_status_thread, NULL, &monitor) == KERN_SUCCESS) {
+			thread_deallocate(monitor);
+		}
+	}
 	for (unsigned f = 0; f < sizeof(rmtfs_files) / sizeof(rmtfs_files[0]); f++) {
 		if (rmtfs_files[f].bytes != NULL) {
 			printf("mss: %u: RMTFS: %s: %u sectors read, %u written (kept in memory)\n", step, rmtfs_files[f].partition,
@@ -3236,17 +3337,17 @@ step_serve(void)
 }
 
 /* ---- the sequence ------------------------------------------------------------------------------ */
-
 static void
 mss_thread(__unused void *arg, __unused wait_result_t wr)
 {
 	static bool (*const steps[])(void) = { NULL, step_smem, step_partition, step_header, step_tz_header, step_image, step_items,
-		                               step_start, step_queues, step_link, step_qrtr, step_serve };
+					       step_start, step_queues, step_link, step_qrtr, step_serve };
 
-	IOSleep(2000);                          /* (the storage driver's page is up by then) */
+	printf("mss: thread started, sleep 2s\n");
+	IOSleep(2000);
 	for (step = 1; step <= mss_step && step < sizeof(steps) / sizeof(steps[0]); step++) {
 		if (!steps[step]()) {
-			printf("mss: %u: STOP: the step did not find what it needs\n", step);
+			printf("mss: %u: STOP\n", step);
 			break;
 		}
 	}
@@ -3257,11 +3358,15 @@ mss_thread(__unused void *arg, __unused wait_result_t wr)
 void
 redwood_mss_init(void)
 {
+	printf("mss: init called\n");
 	char device[16] = "";
 	thread_t thread;
 
+	printf("mss: device parse ok=%d device=%s\n", PE_parse_boot_arg_str("device", device, sizeof(device)), device);
+	printf("mss: mss_step parse ok=%d val=%u\n", PE_parse_boot_argn("mss_step", &mss_step, sizeof(mss_step)), mss_step);
 	if (!PE_parse_boot_arg_str("device", device, sizeof(device)) || strcmp(device, "willow") != 0 ||
 	    !PE_parse_boot_argn("mss_step", &mss_step, sizeof(mss_step)) || mss_step == 0) {
+		printf("mss: init early return\n");
 		return;
 	}
 	if (kernel_thread_start(mss_thread, NULL, &thread) == KERN_SUCCESS) {

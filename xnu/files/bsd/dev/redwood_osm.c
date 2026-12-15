@@ -1,5 +1,5 @@
 /*
- * The CPU clusters' frequency hardware of the Redmi Note 8T (willow, SM6125), read and nothing
+ * The CPU clusters' frequency hardware of the Redmi Note 8 (willow, SM6125), read and nothing
  * else: boot-arg osm_dump=1 with device=willow.
  *
  * Each cluster has an OSM ("operating state manager", dt: qcom,cpucc@f521000, "osm_pwrcl_base"

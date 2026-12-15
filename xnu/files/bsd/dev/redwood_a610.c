@@ -1,5 +1,5 @@
 /*
- * The GPU of the Redmi Note 8T (willow, SM6125), an Adreno 610, looked at step by step: the first
+ * The GPU of the Redmi Note 8 (willow, SM6125), an Adreno 610, looked at step by step: the first
  * of what will wake it, as bsd/dev/redwood_adreno.c did for redwood's Adreno 642L. Only with
  * boot-arg a610=N and device=willow (xnuloader's): steps 1 to N, every address below being this
  * phone's.

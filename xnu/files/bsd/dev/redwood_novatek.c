@@ -1,5 +1,5 @@
 /*
- * The touch screen of the Redmi Note 8T (willow): a Novatek NT36672A -- the panel's own display
+ * The touch screen of the Redmi Note 8 (willow): a Novatek NT36672A -- the panel's own display
  * driver, which does the touch as well -- on the SPI bus of the SoC's serial engine 2 (QUP 0), as a
  * source of touches for /dev/redwood-touch (sys/redwood_input.h). Only with boot-arg touchscreen=1
  * and device=willow (xnuloader puts that on the command line): every address below belongs to
