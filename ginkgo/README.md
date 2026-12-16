@@ -4,7 +4,7 @@ What works and what does not, how to build: the [README at the top](../README.md
 
 | Script | |
 |---|---|
-| `scripts/iosimg.sh SECONDS "BOOT-ARGS"` | UEFI + loader + kernel + the small image → `out/willow-ios.img` (set `WILLOW_OUT` to copy it elsewhere) |
+| `scripts/iosimg.sh SECONDS "BOOT-ARGS"` | UEFI + loader + kernel + the small image → `out/ginkgo-ios.img` (set `GINKGO_OUT` to copy it elsewhere) |
 | `scripts/trial.ps1 -Name NAME` | one RAM-only probe: `fastboot boot`, wait for TWRP, read the log (`read-diag.ps1`) |
 | `read-diag.ps1 -Blocks 16384 -Name NAME` | the kernel's log from the `logdump` partition, through TWRP's adb |
 | `scripts/winwatch.ps1` | what Windows sees on the USB cable during a probe |

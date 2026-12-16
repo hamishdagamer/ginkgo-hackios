@@ -7,7 +7,7 @@ Writes OUTDIR/chunk-NNN.bin (each a run of data, at most 16 MB) and OUTDIR/write
 phone's recovery that puts every chunk at its place in the partition given as its first argument
 (dd, blocks of 4096, conv=notrunc) and then reads each back and compares. What a filesystem's maker
 leaves as holes is space it never wrote -- free space, whose contents nothing reads -- so the
-partition need not be cleared first: willow's userdata, 43 GiB, takes some 150 MB this way.
+partition need not be cleared first: ginkgo's userdata, 43 GiB, takes some 150 MB this way.
 """
 import os
 import sys

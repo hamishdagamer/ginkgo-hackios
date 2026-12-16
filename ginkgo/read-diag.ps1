@@ -1,8 +1,8 @@
 # Reads the text log at the start of the phone's logdump partition: the HackiOS UEFI diagnostics
 # report (XnuLoader.c, "XNULOADER LOG v1") or the XNU loader's log with the kernel's in it.
 # Run from TWRP (adb is root there). Only reads the phone.
-#   read-diag.ps1 [-Blocks 64] [-Name willow-diag]    (4 KiB blocks; the kernel run needs ~1024)
-param([int]$Blocks = 64, [string]$Name = "willow-diag")
+#   read-diag.ps1 [-Blocks 64] [-Name ginkgo-diag]    (4 KiB blocks; the kernel run needs ~1024)
+param([int]$Blocks = 64, [string]$Name = "ginkgo-diag")
 $out = Join-Path $PSScriptRoot "out"
 New-Item -ItemType Directory -Force $out | Out-Null
 $raw = Join-Path $out "$Name-logdump.bin"

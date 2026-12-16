@@ -1,11 +1,11 @@
-# One RAM-only probe: fastboot boot out/willow-ios.img, wait for TWRP again, read the log.
-param([string]$Name = "willow-trial", [int]$WaitSeconds = 600)
+# One RAM-only probe: fastboot boot out/ginkgo-ios.img, wait for TWRP again, read the log.
+param([string]$Name = "ginkgo-trial", [int]$WaitSeconds = 600)
 $proj = Split-Path -Parent $PSScriptRoot
 Set-Location $proj
 adb reboot bootloader
 $t = 0
 while (-not ((fastboot devices) -match "fastboot")) { Start-Sleep 2; $t += 2; if ($t -gt 90) { Write-Host "no fastboot"; exit 1 } }
-fastboot boot out/willow-ios.img
+fastboot boot out/ginkgo-ios.img
 $start = Get-Date
 Start-Sleep 60
 while ($true) {
